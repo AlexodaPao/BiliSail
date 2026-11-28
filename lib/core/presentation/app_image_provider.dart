@@ -154,6 +154,17 @@ final class AppImageCache extends ChangeNotifier {
     if (oldScope != 'guest') await bytes.clearScope(oldScope);
   }
 
+  /// Drops decoded frames that no widget is listening to.
+  ///
+  /// Cover art matters while a page is visible; after a playback page closes
+  /// its frames only keep memory warm for a page that may never reopen.
+  /// Browsing entries and disk bytes stay, so scrolling back re-decodes
+  /// without a network round trip.
+  void trimDecoded() {
+    _clearPreviews();
+    decoded.clearLiveImages();
+  }
+
   Future<void> close() async {
     _clearPreviews();
     decoded.clear();

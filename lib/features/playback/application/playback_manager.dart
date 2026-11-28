@@ -17,6 +17,7 @@ final class PlaybackManager extends ChangeNotifier {
     required this._createSession,
     SystemMediaControls? systemMediaControls,
     DateTime Function()? sleepTimerNow,
+    this.onSessionReleased,
   }) {
     sleepTimer = ListeningSleepTimer(
       now: sleepTimerNow,
@@ -42,6 +43,11 @@ final class PlaybackManager extends ChangeNotifier {
 
   late final ListeningSleepTimer sleepTimer;
   final PlaybackSession Function(ListeningSleepTimer sleepTimer) _createSession;
+
+  /// Runs after a page's session and native engine are gone. Repeatedly opening
+  /// and closing playback pages is the reported growth path, so the app uses
+  /// this to drop decode-side caches that nothing references any more.
+  final VoidCallback? onSessionReleased;
   final _sessions = <String, PlaybackSession>{};
   final _foregroundOnly = <String, VoidCallback>{};
   // Playback arbitration waits for silence. Window destruction also waits for
@@ -155,7 +161,14 @@ final class PlaybackManager extends ChangeNotifier {
     final stopped = Completer<void>();
     final closing = session.close(onPlaybackStopped: stopped.complete);
     _releases[closing] = Future.any([stopped.future, closing]);
-    unawaited(closing.whenComplete(() => _releases.remove(closing)));
+    unawaited(
+      closing.whenComplete(() {
+        _releases.remove(closing);
+        // Only after the native player is released: trimming while another
+        // closing session still owns frames would only re-decode them.
+        onSessionReleased?.call();
+      }),
+    );
     final selectedChanged = _refreshSelection();
     notifyListeners();
     _sessionChanges.add(null);

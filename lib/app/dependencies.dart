@@ -393,8 +393,18 @@ class AppDependencies {
       reportSystemMediaFailure();
     }
     final audioFocus = await PlaybackAudioFocus.mobile();
+    Timer? playbackMemoryTrim;
     final playback = PlaybackManager(
       systemMediaControls: systemMedia,
+      onSessionReleased: () {
+        // Opening another source usually follows closing one; wait for that
+        // frame before dropping decoded frames, or the same covers re-decode.
+        playbackMemoryTrim?.cancel();
+        playbackMemoryTrim = Timer(
+          const Duration(seconds: 2),
+          images.trimDecoded,
+        );
+      },
       createSession: (sleepTimer) {
         final networkContent = ApiContentPlaybackRepository(
           PgcClient(api),

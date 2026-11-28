@@ -45,6 +45,7 @@ final playbackSessionProvider = Provider<PlaybackSession>(
 class PlaybackSession extends ChangeNotifier {
   PlaybackSession({
     required PlayerEngine engine,
+    this.createEngine,
     this.featuredStandby,
     this.resolveFeatured,
     required this.repository,
@@ -227,6 +228,15 @@ class PlaybackSession extends ChangeNotifier {
       .firstOrNull;
   PlayerEngine _engine;
   PlayerEngine get engine => _engine;
+
+  /// Allocates a replacement engine for [releaseIdleEngine]. A bare engine only
+  /// touches native memory when it is opened, so releasing a hidden page keeps
+  /// its source, position and intent without holding a decoder.
+  final PlayerEngine Function()? createEngine;
+  bool _engineDetached = false;
+  Duration? _detachedPosition;
+  double? _detachedRate;
+  double? _detachedVolume;
   final FeaturedPreparedEngine? featuredStandby;
   final FeaturedMediaResolver? resolveFeatured;
   Object? _featuredOwner;
@@ -844,6 +854,11 @@ class PlaybackSession extends ChangeNotifier {
       final wasVisible = _ownerVisible;
       _ownerVisible = visible;
       if (!wasVisible && visible) _resumeCommentPresentation();
+      // A hidden page handed its decoder back; rebuild it before anything
+      // seeks on an engine that has no source loaded.
+      if (!wasVisible && visible && _engineDetached) {
+        unawaited(_reattachDetachedEngine());
+      }
       if (wasVisible && !visible) _suspendCommentPresentation();
       if (!visible) _cancelHighEnergy();
       if (visible) unawaited(ensureHighEnergy());
@@ -2791,6 +2806,12 @@ class PlaybackSession extends ChangeNotifier {
   /// Idempotent system play commands must never toggle a playing source off.
   Future<void> play() async {
     if (_featuredWaitingForPanel) return;
+    // A released engine has no native source: reopen before any play command.
+    if (_engineDetached) {
+      _desiredPlaying = true;
+      await _reattachDetachedEngine();
+      return;
+    }
     final intentChanged = !_desiredPlaying;
     final reclaimFocus = audioFocus != null && intentChanged;
     if (intentChanged) ++_audioIntentRevision;
@@ -2850,6 +2871,9 @@ class PlaybackSession extends ChangeNotifier {
       _interruptedGeneration = null;
       _cancelRecovery();
       _notify();
+    }
+    if (allowed && _engineDetached && _desiredPlaying) {
+      return _reattachDetachedEngine();
     }
     return _syncPlayback();
   }
@@ -3389,6 +3413,64 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   Future<void> retry() => _retry(null);
+
+  /// Releases the native player of a hidden, idle page.
+  ///
+  /// Background playback is intentional, so this only applies to a page that is
+  /// neither visible nor playing. The decoder, its forward buffer and its render
+  /// textures are the page-owned memory that grows when sources are switched
+  /// repeatedly; the session keeps its source, position and intent and rebuilds
+  /// the engine when the page becomes visible again.
+  Future<void> releaseIdleEngine() async {
+    final factory = createEngine;
+    if (factory == null || _disposed || _closing || _resolving) return;
+    if (_engineDetached || _ownerVisible || media == null) return;
+    final snapshot = snapshots.value;
+    // A page that is actually decoding keeps its engine: background playback is
+    // a feature. Paused or stopped pages give theirs back even when the user
+    // still intends to resume, because the intent and position are restored.
+    if (snapshot.phase == PlaybackPhase.playing ||
+        snapshot.phase == PlaybackPhase.buffering ||
+        snapshot.phase == PlaybackPhase.opening) {
+      return;
+    }
+    _detachedPosition = snapshot.position;
+    _detachedRate = _temporaryRateOriginal ?? snapshot.rate;
+    _detachedVolume = snapshot.volume;
+    await _saveProgress();
+    if (_disposed || _closing) return;
+    // Reuses the featured swap: the old engine is stopped and disposed through
+    // _retireFeaturedEngine, and the new one stays native-free until opened.
+    _replaceFeaturedEngine(factory(), null);
+    _engineDetached = true;
+    _notify();
+  }
+
+  Future<void> _reattachDetachedEngine() async {
+    if (!_engineDetached) return;
+    _engineDetached = false;
+    final position = _detachedPosition ?? _openingPosition;
+    final rate = _detachedRate ?? _openingRate;
+    final volume = _detachedVolume ?? _openingVolume;
+    _detachedPosition = null;
+    _detachedRate = null;
+    _detachedVolume = null;
+    await _open(
+      detail,
+      part,
+      force: true,
+      quality: _quality,
+      position: position,
+      rate: rate,
+      volume: volume,
+      desiredPlaying: _desiredPlaying,
+      target: contentTarget,
+      title: contentTitle,
+      allowColorFallback: _allowColorFallback,
+      liveLine: _liveLine,
+      liveStream: _liveStreamPreference,
+    );
+  }
 
   Future<void> _retry(PlaybackMedia? retryMedia) async {
     final video = detail;

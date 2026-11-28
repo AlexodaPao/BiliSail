@@ -29,9 +29,30 @@ final class PlaybackManager extends ChangeNotifier {
     if (systemMediaControls != null) {
       _systemMedia = PlaybackSystemMediaController(this, systemMediaControls);
     }
+    // Hidden pages keep their own native player, so browsing away from several
+    // sources retains one decoder per page. Sweeping periodically hands those
+    // decoders back; a page re-opens its own source when it becomes visible.
+    _idleTimer = Timer.periodic(_idleSweepInterval, (_) {
+      unawaited(_releaseIdleEngines());
+    });
+  }
+
+  static const _idleSweepInterval = Duration(seconds: 30);
+
+  Future<void> _releaseIdleEngines() async {
+    if (_closed || _sessions.length < 2) return;
+    for (final entry in _sessions.entries.toList()) {
+      if (entry.key == _activeTabId || entry.key == _selectedTabId) continue;
+      try {
+        await entry.value.releaseIdleEngine();
+      } on Object {
+        // One page failing to release must not stop the sweep for the others.
+      }
+    }
   }
 
   PlaybackSystemMediaController? _systemMedia;
+  Timer? _idleTimer;
   Iterable<PlaybackSession> get sessions => _sessions.values;
   PlaybackSession? get selectedSession => _sessions[_selectedTabId];
   PlaybackSession? sessionFor(String tabId) => _sessions[tabId];
@@ -183,6 +204,8 @@ final class PlaybackManager extends ChangeNotifier {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _idleTimer?.cancel();
+    _idleTimer = null;
     ++_revision;
     sleepTimer.cancel();
     final sessions = _sessions.values.toList();

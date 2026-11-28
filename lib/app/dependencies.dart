@@ -422,6 +422,9 @@ class AppDependencies {
             SponsorBlockClient(sponsorTransport),
           ),
           engine: engine,
+          // Lets a hidden, idle page hand its native player back and rebuild it
+          // on return instead of keeping one decoder per open page.
+          createEngine: createPlayerEngine,
           featuredStandby: featuredStandby,
           resolveFeatured: playbackRepository.resolveForFeaturedPreparation,
           repository: repository,

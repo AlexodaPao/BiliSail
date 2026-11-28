@@ -3332,7 +3332,6 @@ class PlaybackSession extends ChangeNotifier {
             roomId: current.liveRoomId,
             stream: stream,
             streams: current.liveStreams,
-            qualities: current.qualities,
             qualityLabels: current.qualityLabels,
             headers: current.headers,
           )

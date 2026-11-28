@@ -2,7 +2,9 @@ name: CI
 
 on:
   push:
-    branches: ['**', '!dependabot/**']
+    # Fork-local codex branches run the Windows-only workflow instead of the
+    # full six-platform matrix; dispatch still covers every target on demand.
+    branches: ['**', '!dependabot/**', '!codex/**']
   pull_request:
   workflow_dispatch:
     inputs:

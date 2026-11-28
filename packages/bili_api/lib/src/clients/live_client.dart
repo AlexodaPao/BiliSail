@@ -285,11 +285,20 @@ final class LiveClient {
     );
   }
 
+  /// Playback reads pass [includeOrigin] so the untranscoded line is offered.
+  /// Liveness probes and card previews leave it off: the extra request only
+  /// makes sense for a page that can actually play the result.
   Future<ApiLivePlayInfo> getPlayInfo(
     String roomId, {
     int qn = 10000,
+    bool includeOrigin = false,
     ApiRequestContext? context,
-  }) => _getPlayInfo(roomId, qn: qn, context: context);
+  }) => _getPlayInfo(
+    roomId,
+    qn: qn,
+    includeOrigin: includeOrigin,
+    context: context,
+  );
 
   /// Muted card playback profile used by the official live homepage.
   Future<ApiLivePlayInfo> getPreviewInfo(
@@ -347,6 +356,7 @@ final class LiveClient {
     String roomId, {
     required int qn,
     bool preview = false,
+    bool includeOrigin = false,
     ApiRequestContext? context,
   }) async {
     _validateId(roomId);
@@ -478,7 +488,7 @@ final class LiveClient {
     }
     // The untranscoded variant lives on a different endpoint and is additive:
     // a failure here must leave the transcoded lines exactly as they were.
-    if (!preview && status == 1 && qn > 0) {
+    if (includeOrigin && !preview && status == 1 && qn > 0) {
       final origin = await _loadOriginStream(roomId, context: context);
       if (origin != null &&
           !streams.any(

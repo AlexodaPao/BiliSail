@@ -133,10 +133,13 @@ class _LiveStreamPickerState extends ConsumerState<LiveStreamPicker> {
     final media = widget.media;
     final selected = _selected;
     final urls = selected?.urls ?? media.video.urls;
+    // The room-wide list matters here: the untranscoded line only accepts
+    // qn 25000, so a per-stream list would hide every other quality.
     final qualities = {
       0,
-      ...media.qualities,
       ...?selected?.qualities,
+      for (final stream in media.liveStreams) ...stream.qualities,
+      if (selected == null) ...media.qualities,
       _quality,
     };
     final saved = ref

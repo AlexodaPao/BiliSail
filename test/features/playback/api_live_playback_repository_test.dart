@@ -164,8 +164,11 @@ void main() {
         preference: LiveStreamPreference.automatic,
         cancellation: RequestCancellation(),
       );
-      expect(offered.qualities, contains(25000));
-      expect(offered.qualityLabels[25000], '未转码原画');
+    expect(
+      offered.liveStreams.any((stream) => stream.quality == 25000),
+      isTrue,
+    );
+    expect(offered.qualityLabels[25000], '未转码原画');
       // Automatic playback keeps the transcoded line the service lists first.
       expect(offered.quality, 10000);
 

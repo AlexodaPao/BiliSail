@@ -62,7 +62,6 @@ final class PlaybackMedia {
     required List<LivePlaybackStream> streams,
     required Map<int, String> qualityLabels,
     required Map<String, String> headers,
-    List<int>? qualities,
   }) => PlaybackMedia(
     liveRoomId: roomId,
     liveStream: stream.preference,
@@ -74,9 +73,7 @@ final class PlaybackMedia {
     ),
     audio: null,
     quality: stream.quality,
-    // The menu needs the room-wide union, not only the selected stream's
-    // accepted qualities, so switching back from the untranscoded line works.
-    qualities: qualities ?? stream.qualities,
+    qualities: stream.qualities,
     qualityLabels: qualityLabels,
     duration: Duration.zero,
     headers: headers,

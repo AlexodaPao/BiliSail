@@ -86,11 +86,19 @@ final class ApiContentPlaybackRepository
     final info = await live.getPlayInfo(
       target.roomId,
       qn: quality,
+      includeOrigin: true,
       context: context,
     );
     if (info.liveStatus != 1) {
       throw const AppFailure(AppFailureKind.playback, '主播当前未开播');
     }
+    // The untranscoded line is the only source of qn 25000, so its accepted
+    // list would collapse the menu to one entry. It carries the room-wide list
+    // instead; every other line keeps its own protocol-specific list.
+    final roomQualities = <int>{
+      ...info.qualities,
+      for (final stream in info.streams) stream.quality,
+    }.toList()..sort((a, b) => b.compareTo(a));
     final streams = List<LivePlaybackStream>.unmodifiable([
       for (final stream in info.streams)
         if (stream.urls.isNotEmpty &&
@@ -105,7 +113,9 @@ final class ApiContentPlaybackRepository
             ),
             urls: stream.urls,
             quality: stream.quality,
-            qualities: stream.qualities,
+            qualities: stream.quality == LiveClient.originQuality
+                ? List.unmodifiable(roomQualities)
+                : stream.qualities,
           ),
     ]);
     final stream = LivePlaybackStream.select(
@@ -116,15 +126,10 @@ final class ApiContentPlaybackRepository
     if (stream == null) {
       throw const AppFailure(AppFailureKind.playback, '未取得可用的直播流');
     }
-    final qualities = <int>{
-      ...info.qualities,
-      for (final item in streams) item.quality,
-    }.toList()..sort((a, b) => b.compareTo(a));
     return PlaybackMedia.live(
       roomId: info.roomId,
       stream: stream,
       streams: streams,
-      qualities: List.unmodifiable(qualities),
       qualityLabels: info.qualityLabels,
       headers: const {
         'Referer': 'https://www.bilibili.com',

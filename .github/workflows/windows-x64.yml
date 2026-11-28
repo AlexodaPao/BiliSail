@@ -32,6 +32,17 @@ jobs:
         id: mux-cache
         with:
           target: windows-x64
+      # build-release.ps1 requires an explicit version; the full CI matrix gets
+      # it from its prepare job, this workflow reads the same pubspec value.
+      - name: Resolve version
+        id: version
+        shell: pwsh
+        run: |
+          $match = Select-String -Path pubspec.yaml -Pattern '^version:\s*(\S+)\s*$' | Select-Object -First 1
+          if (!$match) { throw 'pubspec.yaml has no version line.' }
+          $value = $match.Matches[0].Groups[1].Value.Trim()
+          if ($value -cnotmatch '^\d+\.\d+\.\d+\+\d+$') { throw "Unexpected version '$value'." }
+          "value=$value" >> $env:GITHUB_OUTPUT
       # MSYS2 is only needed to build the pinned mux DLL on a cache miss.
       - name: Set up the Windows mux compiler on cache miss
         id: windows-mux
@@ -52,10 +63,11 @@ jobs:
         id: package
         shell: pwsh
         env:
+          BUILD_VERSION: ${{ steps.version.outputs.value }}
           BILISAIL_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BILISAIL_MUX_CACHE: 'true'
           BILI_MUX_MSYS_ROOT: ${{ steps.windows-mux-retry.outputs.msys2-location || steps.windows-mux.outputs.msys2-location }}
-        run: ./tool/build-release.ps1 -Target windows-x64
+        run: ./tool/build-release.ps1 -Target windows-x64 -Version $env:BUILD_VERSION
       - name: Collect native build diagnostics
         if: failure()
         shell: pwsh

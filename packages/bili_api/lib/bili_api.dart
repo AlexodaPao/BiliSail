@@ -51,6 +51,7 @@ export 'src/clients/dynamic_publish_client.dart';
 export 'src/models/dynamic_composer_models.dart';
 export 'src/clients/pgc_client.dart';
 export 'src/clients/live_client.dart';
+export 'src/live/live_master_playlist.dart';
 export 'src/models/pgc_models.dart';
 export 'src/models/live_models.dart';
 export 'src/live/live_chat_session.dart';

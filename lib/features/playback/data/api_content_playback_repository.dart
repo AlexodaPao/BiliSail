@@ -108,14 +108,23 @@ final class ApiContentPlaybackRepository
             qualities: stream.qualities,
           ),
     ]);
-    final stream = LivePlaybackStream.select(streams, preference);
+    final stream = LivePlaybackStream.select(
+      streams,
+      preference,
+      quality: quality,
+    );
     if (stream == null) {
       throw const AppFailure(AppFailureKind.playback, '未取得可用的直播流');
     }
+    final qualities = <int>{
+      ...info.qualities,
+      for (final item in streams) item.quality,
+    }.toList()..sort((a, b) => b.compareTo(a));
     return PlaybackMedia.live(
       roomId: info.roomId,
       stream: stream,
       streams: streams,
+      qualities: List.unmodifiable(qualities),
       qualityLabels: info.qualityLabels,
       headers: const {
         'Referer': 'https://www.bilibili.com',

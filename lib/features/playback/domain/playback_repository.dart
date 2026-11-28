@@ -62,6 +62,7 @@ final class PlaybackMedia {
     required List<LivePlaybackStream> streams,
     required Map<int, String> qualityLabels,
     required Map<String, String> headers,
+    List<int>? qualities,
   }) => PlaybackMedia(
     liveRoomId: roomId,
     liveStream: stream.preference,
@@ -73,7 +74,9 @@ final class PlaybackMedia {
     ),
     audio: null,
     quality: stream.quality,
-    qualities: stream.qualities,
+    // The menu needs the room-wide union, not only the selected stream's
+    // accepted qualities, so switching back from the untranscoded line works.
+    qualities: qualities ?? stream.qualities,
     qualityLabels: qualityLabels,
     duration: Duration.zero,
     headers: headers,
@@ -158,12 +161,23 @@ final class LivePlaybackStream {
   final int quality;
   final List<int> qualities;
 
+  /// Chooses one representation, honouring the requested quality first.
+  ///
+  /// A live response may carry several qualities at once: the transcoded lines
+  /// from `getRoomPlayInfo` plus the untranscoded HLS line. Selecting by
+  /// quality keeps the requested one instead of always taking the first.
   static LivePlaybackStream? select(
     List<LivePlaybackStream> streams,
-    LiveStreamPreference preference,
-  ) {
-    if (preference.isAutomatic) return streams.firstOrNull;
-    final protocols = streams.where(
+    LiveStreamPreference preference, {
+    int quality = 0,
+  }) {
+    if (streams.isEmpty) return null;
+    final pool = quality > 0
+        ? streams.where((stream) => stream.quality == quality).toList()
+        : const <LivePlaybackStream>[];
+    final candidates = pool.isEmpty ? streams : pool;
+    if (preference.isAutomatic) return candidates.firstOrNull;
+    final protocols = candidates.where(
       (s) => s.preference.protocol == preference.protocol,
     );
     final formats = protocols.where(
@@ -174,7 +188,7 @@ final class LivePlaybackStream {
             .firstOrNull ??
         formats.firstOrNull ??
         protocols.firstOrNull ??
-        streams.firstOrNull;
+        candidates.firstOrNull;
   }
 }
 

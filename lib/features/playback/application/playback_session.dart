@@ -3317,7 +3317,11 @@ class PlaybackSession extends ChangeNotifier {
   }) async {
     final current = media;
     if (!isLive || current == null || !sourceMatchesAccount) return;
-    final stream = LivePlaybackStream.select(current.liveStreams, preference);
+    final stream = LivePlaybackStream.select(
+      current.liveStreams,
+      preference,
+      quality: quality,
+    );
     // A play-info response already contains every stream and CDN for this
     // quality. A new quality or an explicit reload needs a fresh response.
     final selected =
@@ -3328,6 +3332,7 @@ class PlaybackSession extends ChangeNotifier {
             roomId: current.liveRoomId,
             stream: stream,
             streams: current.liveStreams,
+            qualities: current.qualities,
             qualityLabels: current.qualityLabels,
             headers: current.headers,
           )

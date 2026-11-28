@@ -313,6 +313,32 @@ final class BiliApiClient {
     return _jsonValue(uri, endpoint, context);
   }
 
+  /// The live play gateway answers with an HLS master playlist, not JSON.
+  /// Bounded like every other read: a playlist is a few kilobytes.
+  Future<String> requestLiveManifest(
+    Uri uri,
+    String endpoint, {
+    ApiRequestContext? context,
+  }) async {
+    if (uri.scheme != 'https' ||
+        uri.host != 'api.live.bilibili.com' ||
+        uri.userInfo.isNotEmpty ||
+        uri.port != 443) {
+      throw ArgumentError('Unsupported Web API destination');
+    }
+    final response = await _request(
+      uri,
+      endpoint,
+      context,
+      accept: 'application/vnd.apple.mpegurl, application/x-mpegURL, */*',
+      referer: 'https://live.bilibili.com/',
+    );
+    if (response.body.length > 262144) {
+      throw ApiFailure(ApiFailureCategory.protocol, endpoint);
+    }
+    return utf8.decode(response.body, allowMalformed: true);
+  }
+
   /// App profile: no Web cookies, fixed destinations, and single-attempt writes.
   Future<Map<String, Object?>> requestAppJson(
     String path,
@@ -3476,6 +3502,7 @@ final class BiliApiClient {
     bool readOnly = true,
     bool includeWebIdentity = true,
     String referer = 'https://www.bilibili.com/',
+    String? accept,
   }) async {
     if (context?.cancellation?.isCancelled ?? false) {
       throw ApiFailure(ApiFailureCategory.cancelled, endpoint);
@@ -3502,9 +3529,11 @@ final class BiliApiClient {
       _ => null,
     };
     final headers = <String, String>{
-      'Accept': endpoint == 'danmaku_segment'
-          ? 'application/octet-stream'
-          : 'application/json',
+      'Accept':
+          accept ??
+          (endpoint == 'danmaku_segment'
+              ? 'application/octet-stream'
+              : 'application/json'),
       'User-Agent': webUserAgent,
       'Referer': spaceDetails
           ? 'https://space.bilibili.com/${uri.queryParameters['mid']}/dynamic'

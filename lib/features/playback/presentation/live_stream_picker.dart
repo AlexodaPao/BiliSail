@@ -56,8 +56,11 @@ class _LiveStreamPickerState extends ConsumerState<LiveStreamPicker> {
     _generation = widget.session.sourceGeneration;
   }
 
-  LivePlaybackStream? get _selected =>
-      LivePlaybackStream.select(widget.media.liveStreams, _preference);
+  LivePlaybackStream? get _selected => LivePlaybackStream.select(
+    widget.media.liveStreams,
+    _preference,
+    quality: _quality,
+  );
 
   void _selectPreference(LiveStreamPreference preference) {
     setState(() {
@@ -132,8 +135,8 @@ class _LiveStreamPickerState extends ConsumerState<LiveStreamPicker> {
     final urls = selected?.urls ?? media.video.urls;
     final qualities = {
       0,
+      ...media.qualities,
       ...?selected?.qualities,
-      if (selected == null) ...media.qualities,
       _quality,
     };
     final saved = ref

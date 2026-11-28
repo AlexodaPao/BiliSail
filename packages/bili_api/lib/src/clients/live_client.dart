@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../api_client.dart';
 import '../live/live_chat_session.dart';
+import '../live/live_master_playlist.dart';
 import '../live/live_message_content.dart';
 import '../live/live_super_chat_timing.dart';
 import '../models.dart';
@@ -296,6 +297,52 @@ final class LiveClient {
     ApiRequestContext? context,
   }) => _getPlayInfo(roomId, qn: 0, preview: true, context: context);
 
+  /// Quality of the untranscoded push. The service publishes it only when the
+  /// anchor's bitrate was not reduced, so it is an optional extra line.
+  static const originQuality = 25000;
+  static const originQualityLabel = '未转码原画';
+
+  /// Reads the live master playlist used by the Web player.
+  ///
+  /// The request is deliberately minimal: `cid` is the room id and `qn=25000`
+  /// asks for the untranscoded variant. `mid`, `pt` and `stream_name` only
+  /// narrow or redirect the answer, and a `_bluray` suffix requests the
+  /// transcoded branch instead.
+  ///
+  /// Returns null when the room has no qn 25000 variant, which is the normal
+  /// answer for rooms the service transcodes.
+  Future<ApiLiveOriginStream?> getOriginStream(
+    String roomId, {
+    ApiRequestContext? context,
+  }) async {
+    _validateId(roomId);
+    const endpoint = 'live_origin_playurl';
+    final manifest = await api.requestLiveManifest(
+      Uri.https('api.live.bilibili.com', '/xlive/play-gateway/master/url', {
+        'cid': roomId,
+        'qn': '$originQuality',
+      }),
+      endpoint,
+      context: context,
+    );
+    final variants = selectLiveOriginVariants(
+      parseLiveMasterPlaylist(manifest),
+      quality: originQuality,
+    );
+    if (variants.isEmpty) return null;
+    final best = variants.first;
+    // The player resolves `avc1.*`/`hvc1.*` labels itself; an empty CODECS
+    // attribute means the variant cannot be offered safely.
+    if (best.videoCodec.isEmpty) return null;
+    return ApiLiveOriginStream(
+      quality: best.quality,
+      qualityLabel: originQualityLabel,
+      urls: List.unmodifiable(variants.map((variant) => variant.url)),
+      codec: best.videoCodec,
+      bandwidth: best.bandwidth,
+    );
+  }
+
   Future<ApiLivePlayInfo> _getPlayInfo(
     String roomId, {
     required int qn,
@@ -429,6 +476,33 @@ final class LiveClient {
         }
       }
     }
+    // The untranscoded variant lives on a different endpoint and is additive:
+    // a failure here must leave the transcoded lines exactly as they were.
+    if (!preview && status == 1 && qn > 0) {
+      final origin = await _loadOriginStream(roomId, context: context);
+      if (origin != null &&
+          !streams.any(
+            (stream) =>
+                stream.quality == origin.quality &&
+                stream.protocol == 'http_hls',
+          )) {
+        streams.add(
+          ApiLiveStream(
+            urls: origin.urls,
+            quality: origin.quality,
+            qualityLabel: origin.qualityLabel,
+            // The origin playlist is fMP4 (`#EXT-X-MAP` + `.m4s` segments);
+            // both HLS formats resolve to the same live source kind.
+            format: 'fmp4',
+            codec: origin.codec,
+            protocol: 'http_hls',
+            qualities: List.unmodifiable([origin.quality]),
+          ),
+        );
+        available.add(origin.quality);
+        labels[origin.quality] = origin.qualityLabel;
+      }
+    }
     if (status == 1 && streams.isEmpty) {
       throw ApiFailure(ApiFailureCategory.unavailable, endpoint);
     }
@@ -441,6 +515,19 @@ final class LiveClient {
       ),
       qualityLabels: Map.unmodifiable(labels),
     );
+  }
+
+  /// Best-effort lookup: the extra quality is an option, not a requirement.
+  Future<ApiLiveOriginStream?> _loadOriginStream(
+    String roomId, {
+    ApiRequestContext? context,
+  }) async {
+    try {
+      return await getOriginStream(roomId, context: context);
+    } on ApiFailure catch (error) {
+      if (error.category == ApiFailureCategory.cancelled) rethrow;
+      return null;
+    }
   }
 
   Future<List<ApiLiveChatMessage>> getChatHistory(

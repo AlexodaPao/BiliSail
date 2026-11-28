@@ -61,6 +61,27 @@ final class ApiLivePlayInfo {
   final Map<int, String> qualityLabels;
 }
 
+/// Untranscoded push (`qn=25000`) taken from the live master playlist.
+///
+/// Only HLS is published for this quality, and only for rooms whose push the
+/// service does not transcode; callers treat it as an optional extra line.
+final class ApiLiveOriginStream {
+  const ApiLiveOriginStream({
+    required this.quality,
+    required this.qualityLabel,
+    required this.urls,
+    required this.codec,
+    required this.bandwidth,
+  });
+
+  /// Signed, short-lived CDN URLs, origin CDN first. Do not persist.
+  final List<Uri> urls;
+  final int quality;
+  final String qualityLabel;
+  final String codec;
+  final int bandwidth;
+}
+
 final class ApiLiveStream {
   const ApiLiveStream({
     required this.urls,

@@ -621,7 +621,29 @@ final class WorkspaceTabs {
     final tab = WorkspaceTab(id: 'tab-${_nextId++}', location: location);
     _tabs.add(tab);
     _activate(tab.id);
+    _trimPlaybackPages();
     return true;
+  }
+
+  /// Playback pages each own a native player, so every page kept open retains a
+  /// decoder, its forward buffer and its render textures. Only the active page
+  /// and the one visited just before it stay open; older ones close and reload
+  /// from their saved position when the user returns.
+  static const retainedPlaybackPages = 2;
+
+  void _trimPlaybackPages() {
+    final playback = _tabs.where((tab) => tab.isPlayback && !tab.pinned).toList();
+    if (playback.length <= retainedPlaybackPages) return;
+    final keep = <String>{
+      if (active.isPlayback) active.id,
+      ...playback.reversed
+          .where((tab) => tab.id != activeId)
+          .take(retainedPlaybackPages - 1)
+          .map((tab) => tab.id),
+    };
+    for (final tab in playback) {
+      if (!keep.contains(tab.id)) close(tab.id);
+    }
   }
 
   void select(String id) {

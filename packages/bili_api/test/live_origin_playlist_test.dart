@@ -83,7 +83,7 @@ https://d1--cn-gotcha1.bilivideo.com/live/index.m3u8
       'qn': '25000',
     });
     expect(origin?.quality, 25000);
-    expect(origin?.qualityLabel, '未转码原画');
+    expect(origin?.qualityLabel, '臻彩原画');
     expect(origin?.codec, 'avc1.64002a');
     expect(origin?.urls.first.host, 'd1--cn-gotcha209b.bilivideo.com');
     expect(origin?.urls.length, 2);
@@ -99,6 +99,59 @@ https://cn-gddg-cu-01-43.bilivideo.com/live-bvc/2/live_x_bluray/index.m3u8?qn=10
     addTearDown(api.close);
     expect(await LiveClient(api).getOriginStream('24158116'), isNull);
   });
+
+  test(
+    'an unusable answer is retried before reporting no origin stream',
+    () async {
+      final transport = _SequenceTransport(['', _masterPlaylist]);
+      final api = BiliApiClient(
+        transport: transport,
+        prepareWebRequests: false,
+      );
+      addTearDown(api.close);
+      final origin = await LiveClient(api).getOriginStream('24158116');
+      expect(transport.calls, 2);
+      expect(origin?.quality, 25000);
+      expect(origin?.qualityLabel, '臻彩原画');
+    },
+  );
+
+  test('the push name unlocks the untranscoded variant', () async {
+    final transport = _TextTransport(_masterPlaylist);
+    final api = BiliApiClient(transport: transport, prepareWebRequests: false);
+    addTearDown(api.close);
+    await LiveClient(
+      api,
+    ).getOriginStream('923833', streamName: 'live_kmllu_SPUqEsu_taw5');
+    expect(transport.request?.queryParameters, {
+      'cid': '923833',
+      'qn': '25000',
+      'stream_name': 'live_kmllu_SPUqEsu_taw5',
+    });
+  });
+}
+
+/// Returns one body per request, repeating the last one afterwards.
+final class _SequenceTransport implements ApiTransport {
+  _SequenceTransport(this.bodies);
+  final List<String> bodies;
+  int calls = 0;
+
+  @override
+  Future<ApiHttpResponse> get(
+    Uri uri, {
+    required Map<String, String> headers,
+    required Duration timeout,
+    ApiCancellation? cancellation,
+  }) async {
+    final body = bodies[calls < bodies.length ? calls : bodies.length - 1];
+    calls++;
+    return ApiHttpResponse(
+      200,
+      Uint8List.fromList(utf8.encode(body)),
+      const {},
+    );
+  }
 }
 
 final class _TextTransport implements ApiTransport {

@@ -658,7 +658,7 @@ final class AppSettings {
     20000: '4K',
     // Untranscoded push: the service only publishes it for rooms it does not
     // transcode, so the option disappears when no such variant exists.
-    25000: '未转码原画',
+    25000: '臻彩原画',
     30000: '杜比',
   };
   static const supportedSponsorCategories = [

@@ -309,19 +309,64 @@ final class LiveClient {
   /// Quality of the untranscoded push. The service publishes it only when the
   /// anchor's bitrate was not reduced, so it is an optional extra line.
   static const originQuality = 25000;
-  static const originQualityLabel = '未转码原画';
+  static const originQualityLabel = '臻彩原画';
 
   /// Reads the live master playlist used by the Web player.
   ///
-  /// The request is deliberately minimal: `cid` is the room id and `qn=25000`
-  /// asks for the untranscoded variant. `mid`, `pt` and `stream_name` only
-  /// narrow or redirect the answer, and a `_bluray` suffix requests the
-  /// transcoded branch instead.
+  /// [streamName] is the anchor's push name taken from `getRoomPlayInfo`
+  /// `base_url`. Without it the gateway answers with the transcoded variants
+  /// only; the base name (no `_bluray` suffix) is what unlocks qn 25000, while
+  /// `_bluray` explicitly selects the transcoded branch. `mid` and `pt` are not
+  /// required.
   ///
   /// Returns null when the room has no qn 25000 variant, which is the normal
   /// answer for rooms the service transcodes.
+  ///
+  /// A playlist that lists other qualities is a real answer and is not retried.
+  /// An empty, truncated or failed answer is retried a few times, because the
+  /// gateway occasionally serves one while the room still has the variant.
   Future<ApiLiveOriginStream?> getOriginStream(
     String roomId, {
+    String? streamName,
+    ApiRequestContext? context,
+  }) async {
+    final probe = await _originWithRetries(
+      roomId,
+      streamName: streamName,
+      context: context,
+    );
+    return probe.stream;
+  }
+
+  Future<({ApiLiveOriginStream? stream, bool conclusive})> _originWithRetries(
+    String roomId, {
+    String? streamName,
+    ApiRequestContext? context,
+  }) async {
+    const attempts = 3;
+    for (var attempt = 1; attempt <= attempts; attempt++) {
+      try {
+        final probe = await _probeOriginStream(
+          roomId,
+          streamName: streamName,
+          context: context,
+        );
+        if (probe.stream != null || probe.conclusive) return probe;
+      } on ApiFailure catch (error) {
+        if (error.category == ApiFailureCategory.cancelled) rethrow;
+      }
+      if (attempt == attempts) break;
+      if (context?.cancellation?.isCancelled ?? false) break;
+      await Future<void>.delayed(Duration(milliseconds: 250 * attempt));
+    }
+    return (stream: null, conclusive: false);
+  }
+
+  /// [conclusive] separates "the service answered and has no untranscoded
+  /// variant" from "the answer was unusable", which is worth retrying.
+  Future<({ApiLiveOriginStream? stream, bool conclusive})> _probeOriginStream(
+    String roomId, {
+    String? streamName,
     ApiRequestContext? context,
   }) async {
     _validateId(roomId);
@@ -330,25 +375,32 @@ final class LiveClient {
       Uri.https('api.live.bilibili.com', '/xlive/play-gateway/master/url', {
         'cid': roomId,
         'qn': '$originQuality',
+        if (streamName != null && streamName.isNotEmpty)
+          'stream_name': streamName,
       }),
       endpoint,
       context: context,
     );
-    final variants = selectLiveOriginVariants(
-      parseLiveMasterPlaylist(manifest),
-      quality: originQuality,
-    );
-    if (variants.isEmpty) return null;
-    final best = variants.first;
+    final variants = parseLiveMasterPlaylist(manifest);
+    final selected = selectLiveOriginVariants(variants, quality: originQuality);
+    if (selected.isEmpty) {
+      return (stream: null, conclusive: variants.isNotEmpty);
+    }
+    final best = selected.first;
     // The player resolves `avc1.*`/`hvc1.*` labels itself; an empty CODECS
     // attribute means the variant cannot be offered safely.
-    if (best.videoCodec.isEmpty) return null;
-    return ApiLiveOriginStream(
-      quality: best.quality,
-      qualityLabel: originQualityLabel,
-      urls: List.unmodifiable(variants.map((variant) => variant.url)),
-      codec: best.videoCodec,
-      bandwidth: best.bandwidth,
+    if (best.videoCodec.isEmpty) {
+      return (stream: null, conclusive: false);
+    }
+    return (
+      stream: ApiLiveOriginStream(
+        quality: best.quality,
+        qualityLabel: originQualityLabel,
+        urls: List.unmodifiable(selected.map((variant) => variant.url)),
+        codec: best.videoCodec,
+        bandwidth: best.bandwidth,
+      ),
+      conclusive: true,
     );
   }
 
@@ -426,6 +478,9 @@ final class LiveClient {
       }
     }
     final streams = <ApiLiveStream>[];
+    // The push name is only exposed through `base_url`; the origin playlist
+    // needs it, and a `_bluray` suffix would select the transcoded branch.
+    String? originStreamName;
     for (final protocolValue in _list(
       playurl['stream'] ?? const [],
       endpoint,
@@ -445,6 +500,7 @@ final class LiveClient {
           final quality = _int(codec['current_qn']);
           final base = _text(codec['base_url']);
           if (quality == null || base == null) continue;
+          originStreamName ??= _liveStreamName(base);
           final accepted = <int>{quality};
           available.add(quality);
           for (final allowed in _list(
@@ -488,12 +544,17 @@ final class LiveClient {
     }
     // The untranscoded variant lives on a different endpoint and is additive:
     // a failure here must leave the transcoded lines exactly as they were.
+    ApiLiveOriginStream? origin;
     if (includeOrigin && !preview && status == 1 && qn > 0) {
-      final origin = await _loadOriginStream(roomId, context: context);
+      origin = await _loadOriginStream(
+        roomId,
+        streamName: originStreamName,
+        context: context,
+      );
       if (origin != null &&
           !streams.any(
             (stream) =>
-                stream.quality == origin.quality &&
+                stream.quality == origin!.quality &&
                 stream.protocol == 'http_hls',
           )) {
         streams.add(
@@ -513,6 +574,12 @@ final class LiveClient {
         labels[origin.quality] = origin.qualityLabel;
       }
     }
+    // `accept_qn` advertises qn 25000 even for rooms whose push has no
+    // untranscoded variant. Name it consistently, but only offer the quality
+    // when a stream was actually returned: a listed quality that cannot play
+    // reads as a broken option.
+    labels.putIfAbsent(originQuality, () => originQualityLabel);
+    if (origin == null) available.remove(originQuality);
     if (status == 1 && streams.isEmpty) {
       throw ApiFailure(ApiFailureCategory.unavailable, endpoint);
     }
@@ -530,14 +597,37 @@ final class LiveClient {
   /// Best-effort lookup: the extra quality is an option, not a requirement.
   Future<ApiLiveOriginStream?> _loadOriginStream(
     String roomId, {
+    String? streamName,
     ApiRequestContext? context,
   }) async {
     try {
-      return await getOriginStream(roomId, context: context);
+      final named = await _originWithRetries(
+        roomId,
+        streamName: streamName,
+        context: context,
+      );
+      if (named.stream != null || named.conclusive || streamName == null) {
+        return named.stream;
+      }
+      // The service answered, so a stale push name is the likely reason the
+      // named probe produced nothing usable; one room-wide probe covers it.
+      final roomWide = await _originWithRetries(roomId, context: context);
+      return roomWide.stream;
     } on ApiFailure catch (error) {
       if (error.category == ApiFailureCategory.cancelled) rethrow;
       return null;
     }
+  }
+
+  /// `base_url` looks like
+  /// `/live-bvc/507564/live_1pee89_SzcvKCH_126mu3_bluray/index.m3u8`.
+  /// The push name is the three underscore-joined segments after `live_`; the
+  /// trailing quality suffix is dropped so the origin branch is requested.
+  static String? _liveStreamName(String baseUrl) {
+    final match = RegExp(
+      r'live_[A-Za-z0-9]+_[A-Za-z0-9]+_[A-Za-z0-9]+',
+    ).firstMatch(baseUrl);
+    return match?.group(0);
   }
 
   Future<List<ApiLiveChatMessage>> getChatHistory(
